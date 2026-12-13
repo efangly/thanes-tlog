@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -106,6 +107,10 @@ func (r *TripRepo) SaveChunk(ctx context.Context, c domain.Chunk) (domain.ChunkR
 }
 
 func (r *TripRepo) GetTrip(ctx context.Context, tripID string) (*domain.Trip, error) {
+	// trip_id is a uuid column: Postgres rejects other text with an error, not "no rows".
+	if _, err := uuid.Parse(tripID); err != nil {
+		return nil, domain.ErrNotFound
+	}
 	var m tripModel
 	if err := r.db.WithContext(ctx).First(&m, "trip_id = ?", tripID).Error; err != nil {
 		return nil, mapErr(err, domain.ErrNotFound, domain.ErrConflict)
