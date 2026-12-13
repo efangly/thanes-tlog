@@ -219,14 +219,20 @@ type ConfigRepo struct {
 	Rows []domain.DeviceConfig
 }
 
-func (r *ConfigRepo) Create(_ context.Context, c *domain.DeviceConfig) error {
+func (r *ConfigRepo) Create(_ context.Context, c *domain.DeviceConfig, merge func(domain.DeviceConfig) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rev := 0
-	for _, x := range r.Rows {
+	rev, latest := 0, -1
+	for i, x := range r.Rows {
 		if x.SN == c.SN && x.Rev > rev {
-			rev = x.Rev
+			rev, latest = x.Rev, i
 		}
+	}
+	if latest >= 0 && r.Rows[latest].State == domain.ConfigPending {
+		if err := merge(r.Rows[latest]); err != nil {
+			return err
+		}
+		r.Rows[latest].State = domain.ConfigSuperseded
 	}
 	c.Rev = rev + 1
 	c.ID = uint(len(r.Rows) + 1)

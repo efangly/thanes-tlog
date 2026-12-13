@@ -40,7 +40,7 @@ func toConfig(m configModel) domain.DeviceConfig {
 
 // Create allocates max(rev)+1 per device. The device row is locked so two
 // concurrent pushes can't get the same rev.
-func (r *ConfigRepo) Create(ctx context.Context, c *domain.DeviceConfig) error {
+func (r *ConfigRepo) Create(ctx context.Context, c *domain.DeviceConfig, merge func(domain.DeviceConfig) error) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var dev deviceModel
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&dev, "sn = ?", c.SN).Error; err != nil {
@@ -54,6 +54,18 @@ func (r *ConfigRepo) Create(ctx context.Context, c *domain.DeviceConfig) error {
 		// Never go below the rev the device reports as applied.
 		if dev.ServerRev > maxRev {
 			maxRev = dev.ServerRev
+		}
+		var latest []configModel
+		if err := tx.Where("sn = ?", c.SN).Order("rev DESC").Limit(1).Find(&latest).Error; err != nil {
+			return err
+		}
+		if len(latest) == 1 && latest[0].State == domain.ConfigPending {
+			if err := merge(toConfig(latest[0])); err != nil {
+				return err
+			}
+			if err := tx.Model(&latest[0]).Update("state", domain.ConfigSuperseded).Error; err != nil {
+				return err
+			}
 		}
 		m := configModel{SN: c.SN, Rev: maxRev + 1, Config: c.Config, Wifi: c.Wifi, OTABase: c.OTABase,
 			State: c.State, CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt}

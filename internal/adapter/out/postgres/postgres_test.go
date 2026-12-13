@@ -122,7 +122,7 @@ func TestConfigRevMonotonic(t *testing.T) {
 	var last int
 	for i := 0; i < 3; i++ {
 		c := &domain.DeviceConfig{SN: sn, Config: []byte(`{"upload_period_s":600}`), State: domain.ConfigPending, CreatedAt: time.Now()}
-		if err := cfgs.Create(ctx, c); err != nil {
+		if err := cfgs.Create(ctx, c, func(domain.DeviceConfig) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 		if c.Rev <= last || c.Rev <= 5 {
@@ -136,5 +136,8 @@ func TestConfigRevMonotonic(t *testing.T) {
 	rows, _ := cfgs.List(ctx, sn, 10)
 	if rows[0].Rev != last || rows[0].State != domain.ConfigOK || rows[0].AppliedAt == nil {
 		t.Fatalf("applied state: %+v", rows[0])
+	}
+	if rows[1].State != domain.ConfigSuperseded || rows[2].State != domain.ConfigSuperseded {
+		t.Fatalf("unanswered revs must be superseded: %+v", rows)
 	}
 }

@@ -38,7 +38,9 @@ type StatusRepo interface {
 
 type ConfigRepo interface {
 	// Create assigns the next rev for the device (monotonic) and stores the row.
-	Create(ctx context.Context, c *domain.DeviceConfig) error
+	// When the newest rev is still pending, merge is called with it before the
+	// row is stored, and that rev becomes superseded — all in one transaction.
+	Create(ctx context.Context, c *domain.DeviceConfig, merge func(pending domain.DeviceConfig) error) error
 	List(ctx context.Context, sn string, limit int) ([]domain.DeviceConfig, error)
 	ApplyState(ctx context.Context, sn string, st domain.ConfigState, at time.Time) error
 }

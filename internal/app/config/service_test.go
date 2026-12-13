@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"foam/internal/domain"
 	"foam/internal/testutil"
@@ -102,5 +103,58 @@ func TestPushAuthorization(t *testing.T) {
 	}
 	if len(pub.Sent) != 0 {
 		t.Error("nothing may be published on failed authorization")
+	}
+}
+
+func TestPushCarriesPendingChangesIntoNextRev(t *testing.T) {
+	s, pub, repo := setup(`{}`)
+	ctx := context.Background()
+	push := func(req domain.ConfigRequest) {
+		t.Helper()
+		if _, err := s.Push(ctx, admin, "S1", req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push(domain.ConfigRequest{Config: map[string]any{"upload_period_s": 600, "temp_adj_c100": -50}})
+	push(domain.ConfigRequest{Wifi: &domain.WifiChange{
+		Add: []domain.WifiNetwork{{SSID: "A", Pass: "pass-a", DHCP: true}, {SSID: "B", Pass: "old", DHCP: true}},
+		Del: []any{"Gone", float64(2)}}})
+	push(domain.ConfigRequest{
+		Config: map[string]any{"upload_period_s": 300},
+		Wifi: &domain.WifiChange{
+			Add: []domain.WifiNetwork{{SSID: "B", Pass: "new", DHCP: true}, {SSID: "Gone", Pass: "back", DHCP: true}},
+			Del: []any{"A"}}})
+
+	want := `{"config":{"temp_adj_c100":-50,"upload_period_s":300},"rev":3,` +
+		`"wifi":{"add":[{"ssid":"B","pass":"new","dhcp":true},{"ssid":"Gone","pass":"back","dhcp":true}],"del":[2,"A"]}}`
+	if got := pub.Sent[2].Body; got != want {
+		t.Errorf("retained document\n got %s\nwant %s", got, want)
+	}
+	if strings.Contains(string(repo.Rows[2].Wifi), `"pass":"new"`) {
+		t.Errorf("password must stay encrypted in storage: %s", repo.Rows[2].Wifi)
+	}
+	if repo.Rows[0].State != domain.ConfigSuperseded || repo.Rows[1].State != domain.ConfigSuperseded ||
+		repo.Rows[2].State != domain.ConfigPending {
+		t.Errorf("states: %s %s %s", repo.Rows[0].State, repo.Rows[1].State, repo.Rows[2].State)
+	}
+}
+
+func TestPushDoesNotRepeatAnsweredRev(t *testing.T) {
+	s, pub, repo := setup(`{}`)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, admin, "S1", domain.ConfigRequest{Config: map[string]any{"upload_period_s": 600}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ApplyState(ctx, "S1", domain.ConfigState{Rev: 1, State: domain.ConfigOK}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, admin, "S1", domain.ConfigRequest{Config: map[string]any{"temp_adj_c100": -50}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"config":{"temp_adj_c100":-50},"rev":2}`; pub.Sent[1].Body != want {
+		t.Errorf("got %s", pub.Sent[1].Body)
+	}
+	if repo.Rows[0].State != domain.ConfigOK {
+		t.Errorf("answered rev must keep its state: %s", repo.Rows[0].State)
 	}
 }
