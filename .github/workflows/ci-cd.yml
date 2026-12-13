@@ -1,0 +1,190 @@
+# CI/CD: test → build/push image (Docker Hub) → bump tag ใน repo gitops (t-log/, ArgoCD auto-sync)
+# → แจ้งผลผ่าน Telegram — manifest ทั้งหมดอยู่ใน repo gitops แยก (efangly/thanes-configs โฟลเดอร์ t-log, ดู README ในนั้น)
+#
+# Repository secrets: DOCKER_USERNAME, DOCKER_PASSWORD, GITOPS_PAT (หรือชื่อ GITOPS_TOKEN), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+# Repository variables: GITOPS_REPOSITORY (owner/name ของ repo gitops — บังคับ)
+#                       DOCKERHUB_NAMESPACE (ไม่บังคับ, default siamatic)
+name: ci-cd
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # PR: ยกเลิกรอบเก่าได้ / main: ห้ามยกเลิกกลางคัน (อาจค้างครึ่งทางระหว่าง push image กับ bump tag)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # ห้ามส่งชื่อ image ข้าม job ด้วย outputs: namespace ตรงกับค่าใน secret DOCKER_USERNAME
+  # GitHub จะข้าม output นั้น ("may contain secret") แล้ว job ถัดไปได้ค่าว่าง
+  IMAGE_REPO: docker.io/${{ vars.DOCKERHUB_NAMESPACE || 'siamatic' }}/t-log
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [[ -n "$out" ]]; then echo "not gofmt-ed:"; echo "$out"; exit 1; fi
+      - run: go vet ./...
+      # รวม integration test ของ Postgres/TimescaleDB (ปกติถูกข้ามเมื่อไม่มี TEST_DATABASE_URL)
+      - run: go test -race -count=1 ./...
+        env:
+          TEST_DATABASE_URL: postgres://ci:ci@localhost:5432/ci?sslmode=disable
+          TEST_TIMESCALE: '1'
+
+  image:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE_REPO }}:${{ steps.meta.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image
+    # workflow_dispatch จาก branch อื่น build image ได้ แต่ห้าม deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.image.outputs.tag }}
+    steps:
+      # GITHUB_TOKEN เขียน repo อื่นไม่ได้ — ใช้ fine-grained PAT เฉพาะ repo gitops (Contents: write)
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GITOPS_REPOSITORY }}
+          token: ${{ secrets.GITOPS_PAT || secrets.GITOPS_TOKEN }}
+          ref: main
+      - uses: imranismail/setup-kustomize@v2
+      - name: Bump image tag
+        working-directory: t-log
+        run: |
+          : "${IMAGE_REPO:?}" "${TAG:?}"
+          kustomize edit set image "t-log-backend=${IMAGE_REPO}:${TAG}"
+          # ชื่อ image ที่ render ออกมาต้องครบ ไม่อย่างนั้นห้าม commit
+          rendered="$(kustomize build .)"
+          grep -qF "image: ${IMAGE_REPO}:${TAG}" <<<"$rendered"
+      - name: Commit & push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add t-log/kustomization.yaml
+          if git diff --cached --quiet; then
+            echo "tag unchanged"; exit 0
+          fi
+          git commit -m "t-log: t-log-backend → ${TAG}" -m "from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          # อาจมี commit อื่นเข้า main ของ repo gitops ระหว่างนั้น — rebase แล้วลองใหม่
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
+
+  notify:
+    needs: [test, image, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Telegram message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST: ${{ needs.test.result }}
+          IMAGE: ${{ needs.image.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          IMAGE_TAG: ${{ needs.image.outputs.tag }}
+          # ส่งผ่าน env เสมอ ห้ามแทน ${{ }} ลง script ตรง ๆ (commit message/branch คือ input ที่ควบคุมไม่ได้)
+          COMMIT_MSG: ${{ github.event.head_commit.message || github.event.pull_request.title }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo "Telegram secrets not set (เช่น PR จาก fork) — skip"; exit 0
+          fi
+
+          icon() { case "$1" in success) echo "✅";; failure) echo "❌";; cancelled) echo "🚫";; *) echo "⏭️";; esac; }
+          esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+          if [[ "$TEST" == failure || "$IMAGE" == failure || "$DEPLOY" == failure ]]; then
+            title="❌ <b>Build failed</b>"
+          elif [[ "$TEST" == cancelled || "$IMAGE" == cancelled || "$DEPLOY" == cancelled ]]; then
+            title="🚫 <b>Build cancelled</b>"
+          else
+            title="✅ <b>Build succeeded</b>"
+          fi
+
+          msg="${title}
+          <b>Repo:</b> $(echo "$GITHUB_REPOSITORY" | esc)
+          <b>Branch:</b> $(echo "$REF_NAME" | esc) (${EVENT})
+          <b>Commit:</b> <code>${GITHUB_SHA::7}</code> $(echo "$COMMIT_MSG" | head -n1 | cut -c1-200 | esc)
+          <b>By:</b> $(echo "$GITHUB_ACTOR" | esc)
+
+          $(icon "$TEST") test   $(icon "$IMAGE") image   $(icon "$DEPLOY") deploy"
+          if [[ "$IMAGE" == success ]]; then
+            msg="${msg}
+          <b>Image:</b> <code>$(echo "${IMAGE_REPO}:${IMAGE_TAG}" | esc)</code>"
+          fi
+          if [[ "$DEPLOY" == success ]]; then
+            msg="${msg}
+          ArgoCD จะ sync <code>t-log-backend</code> อัตโนมัติ"
+          fi
+          msg="${msg}
+          <a href=\"${RUN_URL}\">ดู workflow run</a>"
+          # ตัด indent ของ YAML ออกจากแต่ละบรรทัด
+          msg="$(echo "$msg" | sed -e 's/^ *//')"
+
+          curl -fsS --retry 3 -o /dev/null \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${msg}" \
+            --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true"

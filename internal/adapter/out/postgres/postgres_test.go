@@ -1,0 +1,140 @@
+package postgres
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"foam/internal/domain"
+)
+
+// Integration test against a real database. Run with:
+//
+//	TEST_DATABASE_URL=postgres://user:pass@localhost:5432/foam_test?sslmode=disable go test ./internal/adapter/out/postgres
+//
+// TEST_TIMESCALE=1 also exercises the hypertable/compression migration.
+func testDB(t *testing.T) (ctx context.Context, devs *DeviceRepo, trips *TripRepo, cfgs *ConfigRepo) {
+	t.Helper()
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	db, err := Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	opt := MigrateOptions{Timescale: os.Getenv("TEST_TIMESCALE") == "1"}
+	if err := Migrate(db, opt, log); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db, opt, log); err != nil { // idempotent
+		t.Fatalf("second migrate: %v", err)
+	}
+	return context.Background(), NewDeviceRepo(db), NewTripRepo(db), NewConfigRepo(db)
+}
+
+func f(v float64) *float64 { return &v }
+
+func rows(from, to int, timeOK bool) []domain.Record {
+	var out []domain.Record
+	for i := from; i <= to; i++ {
+		r := domain.Record{Seq: i, Event: domain.EventSample, Temp: f(4 + float64(i)/10), TimeOK: timeOK}
+		if timeOK {
+			r.TS = time.Unix(1_790_000_000+int64(i)*300, 0).UTC()
+		}
+		if i == 2 {
+			r.Event = domain.EventAlarmHigh
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestSaveChunkIdempotentContiguousAndComplete(t *testing.T) {
+	ctx, devs, trips, _ := testDB(t)
+	sn := "IT-" + uuid.NewString()[:8]
+	if err := devs.Create(ctx, &domain.Device{SN: sn, TenantID: "t1", DepartmentID: "d1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	trip := uuid.NewString()
+	chunk := func(from, to int, last bool, timeOK bool) domain.Chunk {
+		return domain.Chunk{SN: sn, TripID: trip, TripDate: "20261007", TripNumber: 1, Parts: 2,
+			From: from, To: to, Last: last, Rows: rows(from, to, timeOK)}
+	}
+
+	// chunk 2 arrives first: no contiguous prefix from seq 0
+	res, err := trips.SaveChunk(ctx, chunk(5, 9, true, true))
+	if err != nil || res.Upto != -1 || res.Complete {
+		t.Fatalf("out of order chunk: %+v %v", res, err)
+	}
+	res, err = trips.SaveChunk(ctx, chunk(0, 4, false, true))
+	if err != nil || res.Upto != 9 || !res.Complete {
+		t.Fatalf("gap filled: %+v %v", res, err)
+	}
+	// resend: idempotent, same ack
+	res, err = trips.SaveChunk(ctx, chunk(0, 4, false, true))
+	if err != nil || res.Upto != 9 {
+		t.Fatalf("resend: %+v %v", res, err)
+	}
+	got, _ := trips.QueryRecords(ctx, domain.RecordQuery{TripID: trip, Limit: 100})
+	if len(got) != 10 {
+		t.Fatalf("stored %d rows, want 10 (no duplicates)", len(got))
+	}
+	tr, err := trips.GetTrip(ctx, trip)
+	if err != nil || !tr.Complete || tr.Alarms != 1 || tr.MinTemp == nil || *tr.MinTemp != 4 || tr.StartedAt == nil {
+		t.Fatalf("trip aggregates: %+v %v", tr, err)
+	}
+	ev, _ := trips.QueryRecords(ctx, domain.RecordQuery{SN: sn, Events: []string{domain.EventAlarmHigh}, Limit: 10})
+	if len(ev) != 1 || ev[0].Seq != 2 {
+		t.Fatalf("event view: %+v", ev)
+	}
+}
+
+func TestSaveChunkWithUnknownClockIsIdempotent(t *testing.T) {
+	ctx, devs, trips, _ := testDB(t)
+	sn := "IT-" + uuid.NewString()[:8]
+	_ = devs.Create(ctx, &domain.Device{SN: sn, TenantID: "t1", DepartmentID: "d1", CreatedAt: time.Now()})
+	trip := uuid.NewString()
+	c := domain.Chunk{SN: sn, TripID: trip, Parts: 1, From: 0, To: 0, Last: true, Rows: rows(0, 0, false)}
+	for i := 0; i < 3; i++ { // device resends because the ACK was lost
+		if _, err := trips.SaveChunk(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := trips.QueryRecords(ctx, domain.RecordQuery{TripID: trip, Limit: 10})
+	if len(got) != 1 {
+		t.Fatalf("rows without a device clock must not duplicate on resend, got %d", len(got))
+	}
+}
+
+func TestConfigRevMonotonic(t *testing.T) {
+	ctx, devs, _, cfgs := testDB(t)
+	sn := "IT-" + uuid.NewString()[:8]
+	_ = devs.Create(ctx, &domain.Device{SN: sn, TenantID: "t1", DepartmentID: "d1", CreatedAt: time.Now()})
+	_ = devs.SetSettings(ctx, sn, []byte(`{}`), 5, time.Now()) // device already applied rev 5
+	var last int
+	for i := 0; i < 3; i++ {
+		c := &domain.DeviceConfig{SN: sn, Config: []byte(`{"upload_period_s":600}`), State: domain.ConfigPending, CreatedAt: time.Now()}
+		if err := cfgs.Create(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Rev <= last || c.Rev <= 5 {
+			t.Fatalf("rev %d not above previous %d and device rev 5", c.Rev, last)
+		}
+		last = c.Rev
+	}
+	if err := cfgs.ApplyState(ctx, sn, domain.ConfigState{Rev: last, State: "ok"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := cfgs.List(ctx, sn, 10)
+	if rows[0].Rev != last || rows[0].State != domain.ConfigOK || rows[0].AppliedAt == nil {
+		t.Fatalf("applied state: %+v", rows[0])
+	}
+}

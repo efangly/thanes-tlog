@@ -1,0 +1,214 @@
+package http
+
+import (
+	"encoding/json"
+
+	"github.com/gofiber/fiber/v3"
+
+	"foam/internal/domain"
+)
+
+// ---- devices ----
+
+func (s *Server) registerDevice(c fiber.Ctx) error {
+	var in struct {
+		SN           string `json:"sn"`
+		Name         string `json:"name"`
+		Location     string `json:"location"`
+		DepartmentID string `json:"department_id"`
+	}
+	if err := bind(c, &in); err != nil {
+		return err
+	}
+	d, err := s.Devices.Register(c.Context(), principal(c), domain.Device{SN: in.SN, Name: in.Name,
+		Location: in.Location, DepartmentID: in.DepartmentID})
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(toDeviceDTO(*d))
+}
+
+func (s *Server) listDevices(c fiber.Ctx) error {
+	limit, offset := page(c)
+	ds, err := s.Devices.List(c.Context(), principal(c), limit, offset)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(ds, toDeviceDTO))
+}
+
+func (s *Server) getDevice(c fiber.Ctx) error {
+	d, err := s.Devices.Get(c.Context(), principal(c), c.Params("sn"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(toDeviceDTO(*d))
+}
+
+func (s *Server) updateDevice(c fiber.Ctx) error {
+	var in struct {
+		Name         *string `json:"name"`
+		Location     *string `json:"location"`
+		DepartmentID *string `json:"department_id"`
+	}
+	if err := bind(c, &in); err != nil {
+		return err
+	}
+	d, err := s.Devices.Update(c.Context(), principal(c), c.Params("sn"), in.Name, in.Location, in.DepartmentID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(toDeviceDTO(*d))
+}
+
+func (s *Server) deleteDevice(c fiber.Ctx) error {
+	if err := s.Devices.Delete(c.Context(), principal(c), c.Params("sn")); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// ---- config ----
+
+// getConfig returns the device's last reported settings (incl. editable / trip_locked).
+func (s *Server) getConfig(c fiber.Ctx) error {
+	d, err := s.Devices.Get(c.Context(), principal(c), c.Params("sn"))
+	if err != nil {
+		return err
+	}
+	var settings any
+	if len(d.Settings) > 0 {
+		_ = json.Unmarshal(d.Settings, &settings)
+	}
+	return c.JSON(fiber.Map{"sn": d.SN, "server_rev": d.ServerRev, "settings": settings})
+}
+
+func (s *Server) pushConfig(c fiber.Ctx) error {
+	var req domain.ConfigRequest
+	if err := bind(c, &req); err != nil {
+		return err
+	}
+	row, err := s.Configs.Push(c.Context(), principal(c), c.Params("sn"), req)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(toConfigDTO(*row))
+}
+
+func (s *Server) configHistory(c fiber.Ctx) error {
+	limit, _ := page(c)
+	rows, err := s.Configs.History(c.Context(), principal(c), c.Params("sn"), limit)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(rows, toConfigDTO))
+}
+
+// ---- trips / temp / events ----
+
+func (s *Server) listTrips(c fiber.Ctx) error {
+	limit, offset := page(c)
+	ts, err := s.Trips.Trips(c.Context(), principal(c), c.Params("sn"), limit, offset)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(ts, toTripDTO))
+}
+
+func (s *Server) getTrip(c fiber.Ctx) error {
+	t, err := s.Trips.Trip(c.Context(), principal(c), c.Params("id"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(toTripDTO(*t))
+}
+
+func (s *Server) tripRecords(c fiber.Ctx) error {
+	q, err := recordQuery(c)
+	if err != nil {
+		return err
+	}
+	q.TripID = c.Params("id")
+	rs, err := s.Trips.Records(c.Context(), principal(c), q)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(rs, toRecordDTO))
+}
+
+func (s *Server) deviceRecords(c fiber.Ctx) error {
+	q, err := recordQuery(c)
+	if err != nil {
+		return err
+	}
+	q.SN = c.Params("sn")
+	rs, err := s.Trips.Records(c.Context(), principal(c), q)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(rs, toRecordDTO))
+}
+
+func (s *Server) deviceEvents(c fiber.Ctx) error {
+	q, err := recordQuery(c)
+	if err != nil {
+		return err
+	}
+	q.SN = c.Params("sn")
+	rs, err := s.Trips.Events(c.Context(), principal(c), q)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(rs, toRecordDTO))
+}
+
+// ---- firmware / OTA ----
+
+func (s *Server) createFirmware(c fiber.Ctx) error {
+	var in struct {
+		Filename string `json:"filename"`
+		Version  string `json:"version"`
+		SHA256   string `json:"sha256"`
+	}
+	if err := bind(c, &in); err != nil {
+		return err
+	}
+	f, err := s.Firmware.Create(c.Context(), principal(c), domain.Firmware{Filename: in.Filename, Version: in.Version, SHA256: in.SHA256})
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(firmwareDTO{ID: f.ID, Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt})
+}
+
+func (s *Server) listFirmwares(c fiber.Ctx) error {
+	limit, offset := page(c)
+	fs, err := s.Firmware.List(c.Context(), principal(c), limit, offset)
+	if err != nil {
+		return err
+	}
+	return c.JSON(mapSlice(fs, func(f domain.Firmware) firmwareDTO {
+		return firmwareDTO{ID: f.ID, Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt}
+	}))
+}
+
+func (s *Server) startOTA(c fiber.Ctx) error {
+	var in struct {
+		FirmwareID uint `json:"firmware_id"`
+	}
+	if err := bind(c, &in); err != nil {
+		return err
+	}
+	j, err := s.Firmware.StartOTA(c.Context(), principal(c), c.Params("sn"), in.FirmwareID)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(toOTADTO(*j))
+}
+
+func (s *Server) getOTA(c fiber.Ctx) error {
+	j, err := s.Firmware.Job(c.Context(), principal(c), c.Params("sn"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(toOTADTO(*j))
+}
