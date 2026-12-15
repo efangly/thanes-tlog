@@ -1,6 +1,12 @@
 package mqtt
 
-import "testing"
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+)
 
 func TestParseTopic(t *testing.T) {
 	cases := []struct {
@@ -89,5 +95,14 @@ func TestParseStatusAndOthers(t *testing.T) {
 	_, rev, err := ParseSettings([]byte(`{"server_rev":7,"config":{}}`))
 	if err != nil || rev != 7 {
 		t.Errorf("settings rev: %d %v", rev, err)
+	}
+}
+
+func TestHandleRecoversFromPanic(t *testing.T) {
+	var out bytes.Buffer
+	s := NewSubscriber(slog.New(slog.NewTextHandler(&out, nil)), 1) // unbound: ingest is nil
+	s.handle(context.Background(), job{topic: "mcold/S1/online", payload: []byte("1")})
+	if !strings.Contains(out.String(), "panic while handling message") {
+		t.Fatalf("panic not logged: %q", out.String())
 	}
 }

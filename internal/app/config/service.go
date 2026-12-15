@@ -29,7 +29,8 @@ var _ port.ConfigService = (*Service)(nil)
 
 // Push validates the request against the device's reported `editable` /
 // `trip_locked` lists, stores it as the next rev (Wi-Fi passwords encrypted)
-// and publishes the retained document.
+// and publishes the retained document. Changes still pending from the previous
+// rev are carried into the new one, because it replaces the retained document.
 func (s *Service) Push(ctx context.Context, p domain.Principal, sn string, req domain.ConfigRequest) (*domain.DeviceConfig, error) {
 	if !p.IsAdmin() {
 		return nil, domain.ErrForbidden
@@ -63,16 +64,22 @@ func (s *Service) Push(ctx context.Context, p domain.Principal, sn string, req d
 		}
 		row.Wifi, _ = json.Marshal(stored)
 	}
-	if err := s.repo.Create(ctx, row); err != nil { // assigns row.Rev
+	merge := func(pending domain.DeviceConfig) error {
+		if err := domain.MergePending(row, pending); err != nil {
+			return err
+		}
+		if req.OTABase != nil {
+			row.OTABase = *req.OTABase // an explicit "" must not revive the pending value
+		}
+		return nil
+	}
+	if err := s.repo.Create(ctx, row, merge); err != nil { // assigns row.Rev
 		return nil, err
 	}
 
-	doc := map[string]any{"rev": row.Rev}
-	if len(req.Config) > 0 {
-		doc["config"] = req.Config
-	}
-	if req.Wifi != nil {
-		doc["wifi"] = req.Wifi // plaintext only on the wire
+	doc, err := s.document(row)
+	if err != nil {
+		return row, err
 	}
 	if req.OTABase != nil {
 		doc["ota_base"] = *req.OTABase
@@ -82,6 +89,37 @@ func (s *Service) Push(ctx context.Context, p domain.Principal, sn string, req d
 		return row, fmt.Errorf("%w: %v", domain.ErrPublish, err)
 	}
 	return row, nil
+}
+
+// document builds what goes on the wire from a stored row; only here are the
+// Wi-Fi passwords plaintext.
+func (s *Service) document(row *domain.DeviceConfig) (map[string]any, error) {
+	doc := map[string]any{"rev": row.Rev}
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(row.Config, &cfg); err != nil {
+		return nil, fmt.Errorf("read stored config: %w", err)
+	}
+	if len(cfg) > 0 {
+		doc["config"] = cfg
+	}
+	if len(row.Wifi) > 0 {
+		var wifi domain.WifiChange
+		if err := json.Unmarshal(row.Wifi, &wifi); err != nil {
+			return nil, fmt.Errorf("read stored wifi: %w", err)
+		}
+		for i := range wifi.Add {
+			pass, err := s.box.Decrypt(wifi.Add[i].Pass)
+			if err != nil {
+				return nil, err
+			}
+			wifi.Add[i].Pass = pass
+		}
+		doc["wifi"] = wifi
+	}
+	if row.OTABase != "" {
+		doc["ota_base"] = row.OTABase
+	}
+	return doc, nil
 }
 
 func (s *Service) History(ctx context.Context, p domain.Principal, sn string, limit int) ([]domain.DeviceConfig, error) {

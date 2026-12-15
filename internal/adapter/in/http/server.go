@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 
 	"foam/internal/domain"
 	"foam/internal/port"
@@ -61,6 +63,14 @@ func (s *Server) Listen(addr string) error {
 func (s *Server) Shutdown() error { return s.app.ShutdownWithTimeout(10 * time.Second) }
 
 func (s *Server) routes() {
+	// A panic becomes a 500 (logged by errorHandler) instead of ending the process.
+	s.app.Use(recover.New())
+	// Any origin, like the sibling APIs: callers authenticate with a bearer token,
+	// never cookies. Must come before auth, which would reject preflight requests.
+	s.app.Use(cors.New(cors.Config{
+		AllowHeaders: []string{fiber.HeaderAuthorization, fiber.HeaderContentType},
+	}))
+
 	root := s.app.Group(s.BasePath)
 	root.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	root.Get("/readyz", func(c fiber.Ctx) error {

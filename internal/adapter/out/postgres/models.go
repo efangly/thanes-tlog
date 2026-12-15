@@ -1,7 +1,11 @@
 // Package postgres is the GORM/Postgres(+TimescaleDB) adapter for the repo ports.
 package postgres
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 type deviceModel struct {
 	SN           string `gorm:"primaryKey"`
@@ -17,6 +21,9 @@ type deviceModel struct {
 	Settings     []byte `gorm:"type:jsonb"`
 	ServerRev    int
 	CreatedAt    time.Time
+	// Deleting is soft: the row keeps the sn bound to its tenant, so nobody else
+	// can register it and read the history.
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }
 
 func (deviceModel) TableName() string { return "devices" }

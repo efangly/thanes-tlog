@@ -15,12 +15,13 @@ import (
 // ---- devices ----
 
 type DeviceRepo struct {
-	mu sync.Mutex
-	M  map[string]*domain.Device
+	mu      sync.Mutex
+	M       map[string]*domain.Device
+	deleted map[string]string // sn -> tenant of soft-deleted devices
 }
 
 func NewDeviceRepo(ds ...domain.Device) *DeviceRepo {
-	r := &DeviceRepo{M: map[string]*domain.Device{}}
+	r := &DeviceRepo{M: map[string]*domain.Device{}, deleted: map[string]string{}}
 	for i := range ds {
 		d := ds[i]
 		r.M[d.SN] = &d
@@ -34,6 +35,10 @@ func (r *DeviceRepo) Create(_ context.Context, d *domain.Device) error {
 	if _, ok := r.M[d.SN]; ok {
 		return domain.ErrConflict
 	}
+	if t, ok := r.deleted[d.SN]; ok && t != d.TenantID {
+		return domain.ErrConflict
+	}
+	delete(r.deleted, d.SN)
 	c := *d
 	r.M[d.SN] = &c
 	return nil
@@ -77,9 +82,11 @@ func (r *DeviceRepo) Update(_ context.Context, d *domain.Device) error {
 func (r *DeviceRepo) Delete(_ context.Context, sn string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.M[sn]; !ok {
+	d, ok := r.M[sn]
+	if !ok {
 		return domain.ErrNotFound
 	}
+	r.deleted[sn] = d.TenantID
 	delete(r.M, sn)
 	return nil
 }
@@ -219,14 +226,20 @@ type ConfigRepo struct {
 	Rows []domain.DeviceConfig
 }
 
-func (r *ConfigRepo) Create(_ context.Context, c *domain.DeviceConfig) error {
+func (r *ConfigRepo) Create(_ context.Context, c *domain.DeviceConfig, merge func(domain.DeviceConfig) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rev := 0
-	for _, x := range r.Rows {
+	rev, latest := 0, -1
+	for i, x := range r.Rows {
 		if x.SN == c.SN && x.Rev > rev {
-			rev = x.Rev
+			rev, latest = x.Rev, i
 		}
+	}
+	if latest >= 0 && r.Rows[latest].State == domain.ConfigPending {
+		if err := merge(r.Rows[latest]); err != nil {
+			return err
+		}
+		r.Rows[latest].State = domain.ConfigSuperseded
 	}
 	c.Rev = rev + 1
 	c.ID = uint(len(r.Rows) + 1)

@@ -24,7 +24,19 @@ func toDevice(m deviceModel) *domain.Device {
 		ServerRev: m.ServerRev, CreatedAt: m.CreatedAt}
 }
 
+// Create registers a device. A deleted sn can only be restored by the tenant
+// that owned it; for anyone else it stays a conflict.
 func (r *DeviceRepo) Create(ctx context.Context, d *domain.Device) error {
+	res := r.db.WithContext(ctx).Unscoped().Model(&deviceModel{}).
+		Where("sn = ? AND tenant_id = ? AND deleted_at IS NOT NULL", d.SN, d.TenantID).
+		Updates(map[string]any{"deleted_at": nil, "department_id": d.DepartmentID, "name": d.Name,
+			"location": d.Location, "online": false, "created_at": d.CreatedAt})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 1 {
+		return nil
+	}
 	m := deviceModel{SN: d.SN, TenantID: d.TenantID, DepartmentID: d.DepartmentID, Name: d.Name,
 		Location: d.Location, CreatedAt: d.CreatedAt}
 	return mapErr(r.db.WithContext(ctx).Create(&m).Error, domain.ErrNotFound, domain.ErrConflict)

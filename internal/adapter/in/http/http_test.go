@@ -174,3 +174,47 @@ func TestBasePathPrefixesEveryRoute(t *testing.T) {
 		t.Errorf("unprefixed path must not be served: %d", code)
 	}
 }
+
+func TestDeletedSNStaysWithItsTenant(t *testing.T) {
+	s, _ := newServer(t)
+	if code, _ := do(t, s, "DELETE", "/api/v1/devices/A1", "admin1", ""); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	if code, _ := do(t, s, "POST", "/api/v1/devices", "admin2", `{"sn":"A1","department_id":"d9"}`); code != 409 {
+		t.Errorf("another tenant must not claim a deleted sn: %d", code)
+	}
+	if code, _ := do(t, s, "GET", "/api/v1/devices/A1/trips", "admin2", ""); code != 404 {
+		t.Errorf("history must stay hidden from another tenant: %d", code)
+	}
+	if code, _ := do(t, s, "POST", "/api/v1/devices", "admin1", `{"sn":"A1","department_id":"d1"}`); code != 201 {
+		t.Errorf("the owning tenant may register it again: %d", code)
+	}
+}
+
+func TestCORSPreflightNeedsNoToken(t *testing.T) {
+	s, _ := newServerAt(t, "/tlog")
+	req := httptest.NewRequest("OPTIONS", "/tlog/api/v1/devices", nil)
+	req.Header.Set("Origin", "https://app.example")
+	req.Header.Set("Access-Control-Request-Method", "GET")
+	req.Header.Set("Access-Control-Request-Headers", "authorization")
+	resp, err := s.App().Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 204 || resp.Header.Get("Access-Control-Allow-Origin") != "*" ||
+		!strings.Contains(resp.Header.Get("Access-Control-Allow-Headers"), "Authorization") {
+		t.Fatalf("preflight: %d %v", resp.StatusCode, resp.Header)
+	}
+}
+
+func TestPanicBecomes500(t *testing.T) {
+	s := httpin.New(httpin.Deps{
+		Ready: func() error { panic("boom") },
+		Log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	code, body := do(t, s, "GET", "/readyz", "", "")
+	if code != 500 || strings.Contains(body, "boom") {
+		t.Fatalf("got %d %s", code, body)
+	}
+}
