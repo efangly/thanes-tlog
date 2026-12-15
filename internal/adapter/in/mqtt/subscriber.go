@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -121,6 +122,12 @@ func (s *Subscriber) onMessage(_ paho.Client, m paho.Message) {
 }
 
 func (s *Subscriber) handle(ctx context.Context, j job) {
+	// One bad message must not take the whole server down.
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("panic while handling message", "topic", j.topic, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	sn, kind, ok := ParseTopic(j.topic)

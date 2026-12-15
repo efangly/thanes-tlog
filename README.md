@@ -31,11 +31,13 @@ Broker requirements: max message size >= 8 KB; for production TLS 8883, per-devi
 ## REST (`/api/v1`, `Authorization: Bearer <JWT>`)
 With `BASE_PATH=/tlog` every route, health checks included, is served under `/tlog`.
 
+Any origin may call the API (CORS `*`); authentication is by bearer token only, not cookies.
+
 Token (HS256/384/512) is verified with the shared `JWT_SECRET`; `exp` is required, `JWT_ISSUER`/`JWT_AUDIENCE` are checked when set; claims `tenantId`, `departmentIds` (array), `role`, `id` (names configurable via `JWT_CLAIM_*`). Roles in `JWT_ADMIN_ROLES` (default `SUPER,ADMIN`) see their whole tenant and may write; other roles see only their `departmentIds` (read-only). Out-of-scope resources return 404.
 
 | | |
 |---|---|
-| `POST/GET /devices`, `GET/PATCH/DELETE /devices/:sn` | register (admin; tenant taken from the token) |
+| `POST/GET /devices`, `GET/PATCH/DELETE /devices/:sn` | register (admin; tenant taken from the token). Delete is soft: history is kept, and only the same tenant can register that `sn` again (others get 409) |
 | `GET /devices/:sn/config` | last reported settings incl. `editable` / `trip_locked` |
 | `POST /devices/:sn/config` | `{"config":{...},"wifi":{"add":[...],"del":[...]},"ota_base":"..."}` -> 202, next `rev`, published retained |
 | `GET /devices/:sn/config/history` | revs and their state (passwords never returned) |

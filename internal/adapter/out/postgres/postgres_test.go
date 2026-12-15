@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -139,5 +140,41 @@ func TestConfigRevMonotonic(t *testing.T) {
 	}
 	if rows[1].State != domain.ConfigSuperseded || rows[2].State != domain.ConfigSuperseded {
 		t.Fatalf("unanswered revs must be superseded: %+v", rows)
+	}
+}
+
+func TestDeletedDeviceCanOnlyReturnToItsTenant(t *testing.T) {
+	ctx, devs, _, cfgs := testDB(t)
+	sn := "IT-" + uuid.NewString()[:8]
+	dev := func(tenant, dept string) *domain.Device {
+		return &domain.Device{SN: sn, TenantID: tenant, DepartmentID: dept, CreatedAt: time.Now()}
+	}
+	if err := devs.Create(ctx, dev("t1", "d1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := devs.Delete(ctx, sn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := devs.Get(ctx, sn); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("get deleted: %v", err)
+	}
+	if err := devs.Delete(ctx, sn); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("delete twice: %v", err)
+	}
+	c := &domain.DeviceConfig{SN: sn, Config: []byte(`{}`), State: domain.ConfigPending, CreatedAt: time.Now()}
+	if err := cfgs.Create(ctx, c, func(domain.DeviceConfig) error { return nil }); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("config for deleted device: %v", err)
+	}
+	if err := devs.Create(ctx, dev("t2", "d9")); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("other tenant: %v", err)
+	}
+	if err := devs.Create(ctx, dev("t1", "d2")); err != nil {
+		t.Fatalf("same tenant: %v", err)
+	}
+	if got, err := devs.Get(ctx, sn); err != nil || got.DepartmentID != "d2" {
+		t.Fatalf("restored: %+v %v", got, err)
+	}
+	if err := devs.Create(ctx, dev("t1", "d2")); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("duplicate of a live device: %v", err)
 	}
 }
