@@ -5,8 +5,10 @@ import (
 	"errors"
 	"hash/fnv"
 	"log/slog"
+	"net/url"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	paho "github.com/eclipse/paho.mqtt.golang"
@@ -107,7 +109,32 @@ func NewClient(o Options, s *Subscriber, log *slog.Logger) paho.Client {
 		log.Info("mqtt connected and subscribed", "broker", o.BrokerURL)
 	})
 	opts.SetConnectionLostHandler(func(_ paho.Client, err error) { log.Warn("mqtt connection lost", "err", err) })
+	opts.SetConnectionNotificationHandler(connectionNotifier(log, o.BrokerURL))
 	return paho.NewClient(opts)
+}
+
+// connectionNotifier logs every failed connection attempt: TLS verification
+// errors, refused credentials and an unreachable broker. paho retries silently
+// (ConnectRetry/AutoReconnect), so without this the only sign is /readyz
+// failing. While the broker stays down, attempts come every few seconds, so
+// only the first few and then every 12th (about once a minute) are logged.
+func connectionNotifier(log *slog.Logger, brokerURL string) paho.ConnectionNotificationHandler {
+	broker := brokerURL
+	if u, err := url.Parse(brokerURL); err == nil {
+		broker = u.Redacted() // never write a password from the URL to the log
+	}
+	var failures atomic.Int64
+	return func(_ paho.Client, n paho.ConnectionNotification) {
+		switch n := n.(type) {
+		case paho.ConnectionNotificationConnected:
+			failures.Store(0)
+		case paho.ConnectionNotificationFailed:
+			c := failures.Add(1)
+			if c <= 3 || c%12 == 0 {
+				log.Error("mqtt connect failed", "broker", broker, "consecutive_failures", c, "err", n.Reason)
+			}
+		}
+	}
 }
 
 func (s *Subscriber) onMessage(_ paho.Client, m paho.Message) {
