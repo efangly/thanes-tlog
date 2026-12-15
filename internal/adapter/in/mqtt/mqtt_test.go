@@ -3,9 +3,14 @@ package mqtt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	paho "github.com/eclipse/paho.mqtt.golang"
 )
 
 func TestParseTopic(t *testing.T) {
@@ -104,5 +109,58 @@ func TestHandleRecoversFromPanic(t *testing.T) {
 	s.handle(context.Background(), job{topic: "mcold/S1/online", payload: []byte("1")})
 	if !strings.Contains(out.String(), "panic while handling message") {
 		t.Fatalf("panic not logged: %q", out.String())
+	}
+}
+
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+func TestConnectionNotifierLogsFailuresWithoutFlooding(t *testing.T) {
+	var out lockedBuf
+	h := connectionNotifier(slog.New(slog.NewTextHandler(&out, nil)), "mqtts://user:s3cret@broker.example:8883")
+	fail := paho.ConnectionNotificationFailed{Reason: errors.New("x509: certificate signed by unknown authority")}
+	for i := 0; i < 30; i++ {
+		h(nil, fail)
+	}
+	// 3 first + the 12th and 24th
+	if n := strings.Count(out.String(), "mqtt connect failed"); n != 5 {
+		t.Fatalf("logged %d lines, want 5:\n%s", n, out.String())
+	}
+	if !strings.Contains(out.String(), "x509: certificate signed by unknown authority") {
+		t.Errorf("reason missing: %s", out.String())
+	}
+	if strings.Contains(out.String(), "s3cret") {
+		t.Errorf("password leaked into the log: %s", out.String())
+	}
+	// a successful connection resets the counter, so the next outage is logged from the start
+	h(nil, paho.ConnectionNotificationConnected{})
+	before := strings.Count(out.String(), "mqtt connect failed")
+	h(nil, fail)
+	if strings.Count(out.String(), "mqtt connect failed") != before+1 {
+		t.Error("first failure after a reconnect must be logged")
+	}
+}
+
+func TestUnreachableBrokerIsLogged(t *testing.T) {
+	var out lockedBuf
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	c := NewClient(Options{BrokerURL: "tcp://127.0.0.1:1", ClientID: "test"}, NewSubscriber(log, 1), log)
+	c.Connect()
+	defer c.Disconnect(0)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "mqtt connect failed") && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(out.String(), "mqtt connect failed") || !strings.Contains(out.String(), "127.0.0.1:1") {
+		t.Fatalf("no connect failure logged: %q", out.String())
 	}
 }
