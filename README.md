@@ -45,6 +45,8 @@ Token (HS256/384/512) is verified with the shared `JWT_SECRET`; `exp` is require
 | `GET /devices/:sn/records?from&to&type&limit&offset` | RFC3339 times |
 | `GET /devices/:sn/events?type=ALARM_HIGH,...` | defaults to alarm/fault events |
 | `POST/GET /firmwares`, `POST/GET /devices/:sn/ota` | metadata only; the signed `.bin` is placed on the file host out of band |
+| `GET /devices/:sn/firmware/latest` | **public, no token**: what this box should run. Its hotfix if it has one (even if a general release is newer), else the newest general upload. 404 for an unknown `sn` or no firmware |
+| `DELETE /devices/:sn/firmware/hotfix` | admin: retire the box's hotfixes, back to general releases. A hotfix is registered with `POST /firmwares` plus `"sn"` |
 | `GET /stream?sn=&kind=` | SSE: `status`, `online`, `alarm`, `config`, `ota` (tenant/department filtered) |
 | `GET /healthz`, `/readyz` | |
 

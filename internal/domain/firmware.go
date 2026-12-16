@@ -20,6 +20,10 @@ type Firmware struct {
 	Version    string
 	SHA256     string
 	UploadedAt time.Time
+	// SN limits the file to one device (a hotfix); "" is for every device.
+	SN string
+	// Retired marks a hotfix that no longer pins its device.
+	Retired bool
 }
 
 // OTAJob tracks the OTA state of one device (latest job only).

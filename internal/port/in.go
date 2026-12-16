@@ -44,6 +44,10 @@ type TripService interface {
 type FirmwareService interface {
 	Create(ctx context.Context, p domain.Principal, f domain.Firmware) (*domain.Firmware, error)
 	List(ctx context.Context, p domain.Principal, limit, offset int) ([]domain.Firmware, error)
+	// Latest is what the device should be running. It is public: no principal.
+	Latest(ctx context.Context, sn string) (*domain.Firmware, error)
+	// ClearHotfix puts the device back on the general releases.
+	ClearHotfix(ctx context.Context, p domain.Principal, sn string) error
 	StartOTA(ctx context.Context, p domain.Principal, sn string, firmwareID uint) (*domain.OTAJob, error)
 	Job(ctx context.Context, p domain.Principal, sn string) (*domain.OTAJob, error)
 }

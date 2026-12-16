@@ -118,6 +118,13 @@ type firmwareDTO struct {
 	Version    string    `json:"version"`
 	SHA256     string    `json:"sha256"`
 	UploadedAt time.Time `json:"uploaded_at"`
+	SN         string    `json:"sn,omitempty"` // set on a hotfix
+	Retired    bool      `json:"retired,omitempty"`
+}
+
+func toFirmwareDTO(f domain.Firmware) firmwareDTO {
+	return firmwareDTO{ID: f.ID, Filename: f.Filename, Version: f.Version, SHA256: f.SHA256,
+		UploadedAt: f.UploadedAt, SN: f.SN, Retired: f.Retired}
 }
 
 type otaDTO struct {

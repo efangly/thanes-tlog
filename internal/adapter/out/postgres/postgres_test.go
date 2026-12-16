@@ -97,6 +97,28 @@ func TestSaveChunkIdempotentContiguousAndComplete(t *testing.T) {
 	}
 }
 
+func TestLatestAndRetireFirmware(t *testing.T) {
+	ctx, _, _, cfgs := testDB(t)
+	repo := NewFirmwareRepo(cfgs.db)
+	sn := "IT-" + uuid.NewString()[:8]
+	t.Cleanup(func() { cfgs.db.Where("sn = ?", sn).Delete(&firmwareModel{}) })
+	for _, v := range []string{"1", "2"} {
+		f := &domain.Firmware{SN: sn, Filename: sn + "-" + v + ".bin", Version: v, UploadedAt: time.Now()}
+		if err := repo.CreateFirmware(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, err := repo.LatestFirmware(ctx, sn); err != nil || f.Version != "2" {
+		t.Fatalf("latest: %+v %v", f, err)
+	}
+	if err := repo.RetireFirmwares(ctx, sn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.LatestFirmware(ctx, sn); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("after retire: %v", err)
+	}
+}
+
 // The app uploads a whole trip that MQTT had partly delivered.
 func TestWholeTripOverPartialChunks(t *testing.T) {
 	ctx, devs, trips, _ := testDB(t)
