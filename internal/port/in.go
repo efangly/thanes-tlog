@@ -35,6 +35,8 @@ type ConfigService interface {
 type TripService interface {
 	Trips(ctx context.Context, p domain.Principal, sn string, limit, offset int) ([]domain.Trip, error)
 	Trip(ctx context.Context, p domain.Principal, tripID string) (*domain.Trip, error)
+	// Upload stores a batch of a trip delivered by the mobile app (c.SN is the device).
+	Upload(ctx context.Context, p domain.Principal, c domain.Chunk) (*domain.Trip, error)
 	Records(ctx context.Context, p domain.Principal, q domain.RecordQuery) ([]domain.Record, error)
 	Events(ctx context.Context, p domain.Principal, q domain.RecordQuery) ([]domain.Record, error)
 }

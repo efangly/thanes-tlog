@@ -141,7 +141,7 @@ func (r *TripRepo) SaveChunk(_ context.Context, c domain.Chunk) (domain.ChunkRes
 	}
 	t, ok := r.Trips[c.TripID]
 	if !ok {
-		t = &domain.Trip{TripID: c.TripID, SN: c.SN, LastSeq: -1, AckedUpto: -1, CreatedAt: time.Now()}
+		t = &domain.Trip{TripID: c.TripID, SN: c.SN, TripDate: c.TripDate, TripNumber: c.TripNumber, LastSeq: -1, AckedUpto: -1, CreatedAt: time.Now()}
 		r.Trips[c.TripID] = t
 		r.Rows[c.TripID] = map[int]domain.Record{}
 	}
