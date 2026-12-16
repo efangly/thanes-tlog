@@ -169,15 +169,16 @@ func (s *Server) createFirmware(c fiber.Ctx) error {
 		Filename string `json:"filename"`
 		Version  string `json:"version"`
 		SHA256   string `json:"sha256"`
+		SN       string `json:"sn"`
 	}
 	if err := bind(c, &in); err != nil {
 		return err
 	}
-	f, err := s.Firmware.Create(c.Context(), principal(c), domain.Firmware{Filename: in.Filename, Version: in.Version, SHA256: in.SHA256})
+	f, err := s.Firmware.Create(c.Context(), principal(c), domain.Firmware{Filename: in.Filename, Version: in.Version, SHA256: in.SHA256, SN: in.SN})
 	if err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusCreated).JSON(firmwareDTO{ID: f.ID, Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt})
+	return c.Status(fiber.StatusCreated).JSON(toFirmwareDTO(*f))
 }
 
 func (s *Server) listFirmwares(c fiber.Ctx) error {
@@ -186,9 +187,23 @@ func (s *Server) listFirmwares(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(mapSlice(fs, func(f domain.Firmware) firmwareDTO {
-		return firmwareDTO{ID: f.ID, Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt}
-	}))
+	return c.JSON(mapSlice(fs, toFirmwareDTO))
+}
+
+// latestFirmware is public: boxes have no user token.
+func (s *Server) latestFirmware(c fiber.Ctx) error {
+	f, err := s.Firmware.Latest(c.Context(), c.Params("sn"))
+	if err != nil {
+		return err
+	}
+	return c.JSON(toFirmwareDTO(*f))
+}
+
+func (s *Server) clearHotfix(c fiber.Ctx) error {
+	if err := s.Firmware.ClearHotfix(c.Context(), principal(c), c.Params("sn")); err != nil {
+		return err
+	}
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 func (s *Server) startOTA(c fiber.Ctx) error {

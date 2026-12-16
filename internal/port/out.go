@@ -47,6 +47,10 @@ type ConfigRepo interface {
 
 type FirmwareRepo interface {
 	CreateFirmware(ctx context.Context, f *domain.Firmware) error
+	// LatestFirmware is the newest non-retired upload for exactly this sn ("" = general).
+	LatestFirmware(ctx context.Context, sn string) (*domain.Firmware, error)
+	// RetireFirmwares retires every hotfix of the device.
+	RetireFirmwares(ctx context.Context, sn string) error
 	GetFirmware(ctx context.Context, id uint) (*domain.Firmware, error)
 	ListFirmwares(ctx context.Context, limit, offset int) ([]domain.Firmware, error)
 	SaveJob(ctx context.Context, j *domain.OTAJob) error

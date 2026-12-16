@@ -118,7 +118,7 @@ func NewFirmwareRepo(db *gorm.DB) *FirmwareRepo { return &FirmwareRepo{db: db} }
 var _ port.FirmwareRepo = (*FirmwareRepo)(nil)
 
 func (r *FirmwareRepo) CreateFirmware(ctx context.Context, f *domain.Firmware) error {
-	m := firmwareModel{Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt}
+	m := firmwareModel{Filename: f.Filename, Version: f.Version, SHA256: f.SHA256, UploadedAt: f.UploadedAt, SN: f.SN}
 	if err := r.db.WithContext(ctx).Create(&m).Error; err != nil {
 		return mapErr(err, domain.ErrNotFound, domain.ErrConflict)
 	}
@@ -131,7 +131,30 @@ func (r *FirmwareRepo) GetFirmware(ctx context.Context, id uint) (*domain.Firmwa
 	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
 		return nil, mapErr(err, domain.ErrNotFound, domain.ErrConflict)
 	}
-	return &domain.Firmware{ID: m.ID, Filename: m.Filename, Version: m.Version, SHA256: m.SHA256, UploadedAt: m.UploadedAt}, nil
+	f := toFirmware(m)
+	return &f, nil
+}
+
+func toFirmware(m firmwareModel) domain.Firmware {
+	return domain.Firmware{ID: m.ID, Filename: m.Filename, Version: m.Version, SHA256: m.SHA256,
+		UploadedAt: m.UploadedAt, SN: m.SN, Retired: m.Retired}
+}
+
+func (r *FirmwareRepo) LatestFirmware(ctx context.Context, sn string) (*domain.Firmware, error) {
+	var m firmwareModel
+	err := r.db.WithContext(ctx).Where("sn = ? AND NOT retired", sn).Order("id DESC").Take(&m).Error
+	if err != nil {
+		return nil, mapErr(err, domain.ErrNotFound, domain.ErrConflict)
+	}
+	f := toFirmware(m)
+	return &f, nil
+}
+
+func (r *FirmwareRepo) RetireFirmwares(ctx context.Context, sn string) error {
+	if sn == "" { // would retire every general release
+		return domain.ErrInvalid
+	}
+	return r.db.WithContext(ctx).Model(&firmwareModel{}).Where("sn = ?", sn).Update("retired", true).Error
 }
 
 func (r *FirmwareRepo) ListFirmwares(ctx context.Context, limit, offset int) ([]domain.Firmware, error) {
@@ -141,7 +164,7 @@ func (r *FirmwareRepo) ListFirmwares(ctx context.Context, limit, offset int) ([]
 	}
 	out := make([]domain.Firmware, len(ms))
 	for i, m := range ms {
-		out[i] = domain.Firmware{ID: m.ID, Filename: m.Filename, Version: m.Version, SHA256: m.SHA256, UploadedAt: m.UploadedAt}
+		out[i] = toFirmware(m)
 	}
 	return out, nil
 }

@@ -104,6 +104,8 @@ type firmwareModel struct {
 	Version    string `gorm:"not null"`
 	SHA256     string
 	UploadedAt time.Time
+	SN         string `gorm:"not null;default:'';index"`
+	Retired    bool   `gorm:"not null;default:false"`
 }
 
 func (firmwareModel) TableName() string { return "firmwares" }

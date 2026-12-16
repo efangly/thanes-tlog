@@ -296,6 +296,31 @@ func (r *FirmwareRepo) GetFirmware(_ context.Context, id uint) (*domain.Firmware
 func (r *FirmwareRepo) ListFirmwares(context.Context, int, int) ([]domain.Firmware, error) {
 	return nil, nil
 }
+func (r *FirmwareRepo) LatestFirmware(_ context.Context, sn string) (*domain.Firmware, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var best *domain.Firmware
+	for _, f := range r.FW {
+		if f.SN == sn && !f.Retired && (best == nil || f.ID > best.ID) {
+			best = &f
+		}
+	}
+	if best == nil {
+		return nil, domain.ErrNotFound
+	}
+	return best, nil
+}
+func (r *FirmwareRepo) RetireFirmwares(_ context.Context, sn string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, f := range r.FW {
+		if f.SN == sn {
+			f.Retired = true
+			r.FW[id] = f
+		}
+	}
+	return nil
+}
 func (r *FirmwareRepo) SaveJob(_ context.Context, j *domain.OTAJob) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

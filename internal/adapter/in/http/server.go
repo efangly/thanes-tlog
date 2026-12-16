@@ -82,6 +82,9 @@ func (s *Server) routes() {
 		return c.SendString("ready")
 	})
 
+	// Public, so it has to be registered before the group that adds auth.
+	root.Get("/api/v1/devices/:sn/firmware/latest", s.latestFirmware)
+
 	api := root.Group("/api/v1", s.auth)
 
 	api.Post("/devices", s.registerDevice)
@@ -103,6 +106,7 @@ func (s *Server) routes() {
 
 	api.Post("/firmwares", s.createFirmware)
 	api.Get("/firmwares", s.listFirmwares)
+	api.Delete("/devices/:sn/firmware/hotfix", s.clearHotfix)
 	api.Post("/devices/:sn/ota", s.startOTA)
 	api.Get("/devices/:sn/ota", s.getOTA)
 
