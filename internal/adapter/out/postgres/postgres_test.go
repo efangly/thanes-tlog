@@ -97,6 +97,28 @@ func TestSaveChunkIdempotentContiguousAndComplete(t *testing.T) {
 	}
 }
 
+// The app uploads a whole trip that MQTT had partly delivered.
+func TestWholeTripOverPartialChunks(t *testing.T) {
+	ctx, devs, trips, _ := testDB(t)
+	sn := "IT-" + uuid.NewString()[:8]
+	_ = devs.Create(ctx, &domain.Device{SN: sn, TenantID: "t1", DepartmentID: "d1", CreatedAt: time.Now()})
+	trip := uuid.NewString()
+	for _, timeOK := range []bool{true} {
+		part := domain.Chunk{SN: sn, TripID: trip, Parts: 2, From: 0, To: 4, Rows: rows(0, 4, timeOK)}
+		whole := domain.Chunk{SN: sn, TripID: trip, From: 0, To: 9, Last: true, Rows: rows(0, 9, timeOK)}
+		for _, c := range []domain.Chunk{part, whole, part} {
+			if _, err := trips.SaveChunk(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, _ := trips.QueryRecords(ctx, domain.RecordQuery{TripID: trip, Limit: 100})
+	tr, err := trips.GetTrip(ctx, trip)
+	if err != nil || len(got) != 10 || !tr.Complete || tr.LastSeq != 9 {
+		t.Fatalf("rows %d trip %+v %v", len(got), tr, err)
+	}
+}
+
 func TestSaveChunkWithUnknownClockIsIdempotent(t *testing.T) {
 	ctx, devs, trips, _ := testDB(t)
 	sn := "IT-" + uuid.NewString()[:8]

@@ -95,6 +95,7 @@ func (s *Server) routes() {
 	api.Get("/devices/:sn/config/history", s.configHistory)
 
 	api.Get("/devices/:sn/trips", s.listTrips)
+	api.Post("/devices/:sn/trips/upload", s.uploadTrip)
 	api.Get("/devices/:sn/records", s.deviceRecords)
 	api.Get("/devices/:sn/events", s.deviceEvents)
 	api.Get("/trips/:id", s.getTrip)
