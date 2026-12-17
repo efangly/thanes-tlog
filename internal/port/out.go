@@ -55,6 +55,19 @@ type FirmwareRepo interface {
 	ListFirmwares(ctx context.Context, limit, offset int) ([]domain.Firmware, error)
 	SaveJob(ctx context.Context, j *domain.OTAJob) error
 	GetJob(ctx context.Context, sn string) (*domain.OTAJob, error)
+	// JobsByFirmware is every device whose latest job is this firmware.
+	JobsByFirmware(ctx context.Context, id uint) ([]domain.OTAJob, error)
+	DeleteFirmware(ctx context.Context, id uint) error
+}
+
+// FileStore holds the firmware files, addressed by bare file name.
+type FileStore interface {
+	// Put stores a new file; ErrConflict if the name is taken, never overwrites.
+	Put(ctx context.Context, name string, data []byte) error
+	// Delete removes a file; a missing one is not an error.
+	Delete(ctx context.Context, name string) error
+	// URL is the public download address.
+	URL(name string) string
 }
 
 // Publisher sends server -> device messages (mcold/v1/<sn>/...).

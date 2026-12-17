@@ -11,7 +11,7 @@ internal/domain       pure types/rules (no gorm/fiber/paho)
 internal/port         in.go (driving) / out.go (driven) interfaces
 internal/app          use cases: ingest, device, config, trip, firmware
 internal/adapter/in   mqtt (subscriber, parsers), http (Fiber REST + SSE)
-internal/adapter/out  postgres, mqttpub, auth (JWT), eventbus, crypto
+internal/adapter/out  postgres, mqttpub, s3store (firmware files), auth (JWT), eventbus, crypto
 internal/testutil     in-memory fakes of the out ports
 ```
 Dependencies point inward: adapter -> port <- app -> domain.
@@ -44,9 +44,12 @@ Token (HS256/384/512) is verified with the shared `JWT_SECRET`; `exp` is require
 | `GET /devices/:sn/trips`, `GET /trips/:id`, `GET /trips/:id/records` | |
 | `GET /devices/:sn/records?from&to&type&limit&offset` | RFC3339 times |
 | `GET /devices/:sn/events?type=ALARM_HIGH,...` | defaults to alarm/fault events |
-| `POST/GET /firmwares`, `POST/GET /devices/:sn/ota` | metadata only; the signed `.bin` is placed on the file host out of band |
+| `POST /firmwares/upload` | SUPER: multipart `file` (signed `.bin`), `version`, optional `sn` (hotfix). Stored in the S3 bucket without overwriting, sha256 computed, then registered |
+| `DELETE /firmwares/:id` | SUPER: removes the entry and the file; 409 while a device's OTA of it is unfinished |
+| `POST/GET /firmwares` | `POST` (SUPER) registers a file already on the file host; entries carry the download `url` |
+| `POST/GET /devices/:sn/ota` | admin starts; the job's state |
 | `GET /devices/:sn/firmware/latest` | **public, no token**: what this box should run. Its hotfix if it has one (even if a general release is newer), else the newest general upload. 404 for an unknown `sn` or no firmware |
-| `DELETE /devices/:sn/firmware/hotfix` | admin: retire the box's hotfixes, back to general releases. A hotfix is registered with `POST /firmwares` plus `"sn"` |
+| `DELETE /devices/:sn/firmware/hotfix` | admin: retire the box's hotfixes, back to general releases. A hotfix is uploaded or registered with `sn` |
 | `GET /stream?sn=&kind=` | SSE: `status`, `online`, `alarm`, `config`, `ota` (tenant/department filtered) |
 | `GET /healthz`, `/readyz` | |
 

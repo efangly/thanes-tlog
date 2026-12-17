@@ -34,6 +34,12 @@ type Config struct {
 	ClaimRole    string
 	AdminRoles   []string
 	SecretKeyB64 string
+
+	// Firmware file storage; all four or none.
+	S3Endpoint  string
+	S3AccessKey string
+	S3SecretKey string
+	S3Bucket    string
 }
 
 func Load() (*Config, error) {
@@ -57,6 +63,10 @@ func Load() (*Config, error) {
 		ClaimRole:     env("JWT_CLAIM_ROLE", "role"),
 		AdminRoles:    strings.Split(env("JWT_ADMIN_ROLES", "SUPER,ADMIN"), ","),
 		SecretKeyB64:  os.Getenv("SECRET_KEY"),
+		S3Endpoint:    os.Getenv("S3_ENDPOINT"),
+		S3AccessKey:   os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey:   os.Getenv("S3_SECRET_KEY"),
+		S3Bucket:      os.Getenv("S3_BUCKET"),
 	}
 	var err error
 	if c.RetentionDays, err = intEnv("RETENTION_DAYS", 0); err != nil {
@@ -74,6 +84,15 @@ func Load() (*Config, error) {
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("missing required env: %v", missing)
+	}
+	set := 0
+	for _, v := range []string{c.S3Endpoint, c.S3AccessKey, c.S3SecretKey, c.S3Bucket} {
+		if v != "" {
+			set++
+		}
+	}
+	if set != 0 && set != 4 {
+		return nil, errors.New("set all of S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET, or none")
 	}
 	return c, nil
 }

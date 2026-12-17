@@ -272,6 +272,7 @@ type FirmwareRepo struct {
 	mu   sync.Mutex
 	FW   map[uint]domain.Firmware
 	Jobs map[string]domain.OTAJob
+	next uint
 }
 
 func NewFirmwareRepo() *FirmwareRepo {
@@ -280,7 +281,13 @@ func NewFirmwareRepo() *FirmwareRepo {
 func (r *FirmwareRepo) CreateFirmware(_ context.Context, f *domain.Firmware) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	f.ID = uint(len(r.FW) + 1)
+	for _, x := range r.FW {
+		if x.Filename == f.Filename {
+			return domain.ErrConflict
+		}
+	}
+	r.next++
+	f.ID = r.next
 	r.FW[f.ID] = *f
 	return nil
 }
@@ -336,6 +343,53 @@ func (r *FirmwareRepo) GetJob(_ context.Context, sn string) (*domain.OTAJob, err
 	}
 	return &j, nil
 }
+
+func (r *FirmwareRepo) JobsByFirmware(_ context.Context, id uint) ([]domain.OTAJob, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []domain.OTAJob
+	for _, j := range r.Jobs {
+		if j.FirmwareID == id {
+			out = append(out, j)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].SN < out[b].SN })
+	return out, nil
+}
+func (r *FirmwareRepo) DeleteFirmware(_ context.Context, id uint) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.FW, id)
+	return nil
+}
+
+// ---- file store ----
+
+type FileStore struct {
+	mu    sync.Mutex
+	Files map[string][]byte
+}
+
+func NewFileStore() *FileStore { return &FileStore{Files: map[string][]byte{}} }
+
+var _ port.FileStore = (*FileStore)(nil)
+
+func (s *FileStore) Put(_ context.Context, name string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.Files[name]; ok {
+		return domain.ErrConflict
+	}
+	s.Files[name] = append([]byte(nil), data...)
+	return nil
+}
+func (s *FileStore) Delete(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.Files, name)
+	return nil
+}
+func (s *FileStore) URL(name string) string { return "https://files.test/fw/" + name }
 
 // ---- publisher / bus / secrets ----
 
