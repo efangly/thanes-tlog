@@ -222,3 +222,29 @@ func TestDeletedDeviceCanOnlyReturnToItsTenant(t *testing.T) {
 		t.Fatalf("duplicate of a live device: %v", err)
 	}
 }
+
+func TestJobsByFirmwareAndDelete(t *testing.T) {
+	ctx, _, _, cfgs := testDB(t)
+	repo := NewFirmwareRepo(cfgs.db)
+	sn := "IT-" + uuid.NewString()[:8]
+	f := &domain.Firmware{SN: sn, Filename: sn + ".bin", Version: "1", UploadedAt: time.Now()}
+	if err := repo.CreateFirmware(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cfgs.db.Where("sn = ?", sn).Delete(&firmwareModel{})
+		cfgs.db.Where("sn = ?", sn).Delete(&otaJobModel{})
+	})
+	if err := repo.SaveJob(ctx, &domain.OTAJob{SN: sn, FirmwareID: f.ID, State: domain.OTAPending}); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := repo.JobsByFirmware(ctx, f.ID); err != nil || len(jobs) != 1 || jobs[0].SN != sn {
+		t.Fatalf("jobs: %+v %v", jobs, err)
+	}
+	if err := repo.DeleteFirmware(ctx, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetFirmware(ctx, f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("after delete: %v", err)
+	}
+}

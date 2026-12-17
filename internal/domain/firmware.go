@@ -13,7 +13,7 @@ const (
 	OTASkipped     = "skipped"
 )
 
-// Firmware is metadata of a signed .bin already placed on the file host.
+// Firmware is metadata of a signed .bin on the file host.
 type Firmware struct {
 	ID         uint
 	Filename   string
@@ -24,6 +24,18 @@ type Firmware struct {
 	SN string
 	// Retired marks a hotfix that no longer pins its device.
 	Retired bool
+	// URL is where to download the file; filled on read, "" without file storage.
+	URL string
+}
+
+// OTADone reports that the device will not fetch the file of a job in this state again
+// on its own account.
+func OTADone(state string) bool {
+	switch state {
+	case OTAOK, OTAFailed, OTARolledBack, OTASkipped:
+		return true
+	}
+	return false
 }
 
 // OTAJob tracks the OTA state of one device (latest job only).

@@ -44,6 +44,10 @@ type TripService interface {
 type FirmwareService interface {
 	Create(ctx context.Context, p domain.Principal, f domain.Firmware) (*domain.Firmware, error)
 	List(ctx context.Context, p domain.Principal, limit, offset int) ([]domain.Firmware, error)
+	// Upload stores the file and registers it.
+	Upload(ctx context.Context, p domain.Principal, f domain.Firmware, data []byte) (*domain.Firmware, error)
+	// Delete removes the firmware and its file.
+	Delete(ctx context.Context, p domain.Principal, id uint) error
 	// Latest is what the device should be running. It is public: no principal.
 	Latest(ctx context.Context, sn string) (*domain.Firmware, error)
 	// ClearHotfix puts the device back on the general releases.

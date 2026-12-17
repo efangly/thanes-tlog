@@ -36,6 +36,9 @@ const RoleAdmin = "admin"
 
 func (p Principal) IsAdmin() bool { return p.Role == RoleAdmin }
 
+// IsSuper is the platform operator, who publishes the firmware every tenant shares.
+func (p Principal) IsSuper() bool { return p.IsAdmin() && p.RawRole == "SUPER" }
+
 // Scope limits which devices a caller can see: the whole tenant (All) or only
 // the listed departments. A non-All scope with no departments sees nothing.
 type Scope struct {

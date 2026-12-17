@@ -20,12 +20,14 @@ import (
 	"foam/internal/adapter/out/eventbus"
 	"foam/internal/adapter/out/mqttpub"
 	"foam/internal/adapter/out/postgres"
+	"foam/internal/adapter/out/s3store"
 	configsvc "foam/internal/app/config"
 	devicesvc "foam/internal/app/device"
 	firmwaresvc "foam/internal/app/firmware"
 	"foam/internal/app/ingest"
 	tripsvc "foam/internal/app/trip"
 	"foam/internal/platform/config"
+	"foam/internal/port"
 )
 
 func main() {
@@ -74,6 +76,17 @@ func run(log *slog.Logger) error {
 	}
 	bus := eventbus.New()
 
+	var files port.FileStore // stays a nil interface without S3 settings
+	if cfg.S3Endpoint != "" {
+		s3, err := s3store.New(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3Bucket)
+		if err != nil {
+			return fmt.Errorf("file storage: %w", err)
+		}
+		files = s3
+	} else {
+		log.Warn("S3_* not set: firmware upload and delete are disabled")
+	}
+
 	// MQTT: the subscriber and publisher share one client. The subscriber is
 	// bound to the ingest service after it is built (ingest needs the publisher).
 	sub := mqttin.NewSubscriber(log, cfg.MQTTWorkers)
@@ -91,7 +104,7 @@ func run(log *slog.Logger) error {
 		Devices:  devicesvc.New(deviceRepo),
 		Configs:  configsvc.New(deviceRepo, configRepo, pub, box),
 		Trips:    tripsvc.New(deviceRepo, tripRepo),
-		Firmware: firmwaresvc.New(deviceRepo, firmwareRepo, pub),
+		Firmware: firmwaresvc.New(deviceRepo, firmwareRepo, pub, files),
 		Bus:      bus,
 		Verifier: verifier,
 		Ready:    func() error { return ready(db, client.IsConnectionOpen()) },

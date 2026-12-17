@@ -2,6 +2,9 @@ package http
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -190,6 +193,46 @@ func (s *Server) listFirmwares(c fiber.Ctx) error {
 	return c.JSON(mapSlice(fs, toFirmwareDTO))
 }
 
+// uploadFirmware takes multipart `file`, `version` and, for a hotfix, `sn`. The server's
+// body limit (4 MB) covers the 3 MB app slot of the box.
+func (s *Server) uploadFirmware(c fiber.Ctx) error {
+	fh, err := c.FormFile("file")
+	if err != nil {
+		return fmt.Errorf("%w: multipart field \"file\" is required", domain.ErrInvalid)
+	}
+	src, err := fh.Open()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return err
+	}
+	p := principal(c)
+	f, err := s.Firmware.Upload(c.Context(), p, domain.Firmware{Filename: fh.Filename,
+		Version: strings.Clone(strings.TrimSpace(c.FormValue("version"))),
+		SN:      strings.Clone(strings.TrimSpace(c.FormValue("sn")))}, data)
+	if err != nil {
+		return err
+	}
+	s.Log.Info("firmware uploaded", "file", f.Filename, "version", f.Version, "sn", f.SN, "user", p.Subject)
+	return c.Status(fiber.StatusCreated).JSON(toFirmwareDTO(*f))
+}
+
+func (s *Server) deleteFirmware(c fiber.Ctx) error {
+	id, err := parseUint(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	p := principal(c)
+	if err := s.Firmware.Delete(c.Context(), p, id); err != nil {
+		return err
+	}
+	s.Log.Info("firmware deleted", "id", id, "user", p.Subject)
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
 // latestFirmware is public: boxes have no user token.
 func (s *Server) latestFirmware(c fiber.Ctx) error {
 	f, err := s.Firmware.Latest(c.Context(), c.Params("sn"))
@@ -213,7 +256,8 @@ func (s *Server) startOTA(c fiber.Ctx) error {
 	if err := bind(c, &in); err != nil {
 		return err
 	}
-	j, err := s.Firmware.StartOTA(c.Context(), principal(c), c.Params("sn"), in.FirmwareID)
+	// Cloned: fiber reuses the buffer behind params, and the job keeps the sn.
+	j, err := s.Firmware.StartOTA(c.Context(), principal(c), strings.Clone(c.Params("sn")), in.FirmwareID)
 	if err != nil {
 		return err
 	}

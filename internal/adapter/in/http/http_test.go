@@ -47,14 +47,16 @@ func newServerAt(t *testing.T, base string) (*httpin.Server, *testutil.Publisher
 	_, _ = trips.SaveChunk(context.Background(), domain.Chunk{SN: "A1", TripID: "trip-a1", Last: true, To: 1,
 		Rows: []domain.Record{{Seq: 0, SN: "A1", TripID: "trip-a1", Event: "SAMPLE"}, {Seq: 1, SN: "A1", TripID: "trip-a1", Event: "ALARM_HIGH"}}})
 	pub := &testutil.Publisher{}
+	fw, files := testutil.NewFirmwareRepo(), testutil.NewFileStore()
 	s := httpin.New(httpin.Deps{
 		BasePath: base,
 		Devices:  devicesvc.New(devs),
 		Configs:  configsvc.New(devs, &testutil.ConfigRepo{}, pub, testutil.PlainBox{}),
 		Trips:    tripsvc.New(devs, trips),
-		Firmware: firmwaresvc.New(devs, testutil.NewFirmwareRepo(), pub),
+		Firmware: firmwaresvc.New(devs, fw, pub, files),
 		Bus:      eventbus.New(),
 		Verifier: tokenVerifier{
+			"super1":  {Subject: "u0", TenantID: "t1", Role: domain.RoleAdmin, RawRole: "SUPER"},
 			"admin1":  {Subject: "u1", TenantID: "t1", Role: domain.RoleAdmin},
 			"viewer1": {Subject: "u2", TenantID: "t1", DepartmentIDs: []string{"d1"}, Role: "viewer"},
 			"admin2":  {Subject: "u3", TenantID: "t2", Role: domain.RoleAdmin},

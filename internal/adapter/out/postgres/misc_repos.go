@@ -180,6 +180,27 @@ func (r *FirmwareRepo) GetJob(ctx context.Context, sn string) (*domain.OTAJob, e
 	if err := r.db.WithContext(ctx).First(&m, "sn = ?", sn).Error; err != nil {
 		return nil, mapErr(err, domain.ErrNotFound, domain.ErrConflict)
 	}
-	return &domain.OTAJob{SN: m.SN, FirmwareID: m.FirmwareID, Filename: m.Filename, Version: m.Version,
-		State: m.State, Pct: m.Pct, Reason: m.Reason, UpdatedAt: m.UpdatedAt}, nil
+	j := toJob(m)
+	return &j, nil
+}
+
+func (r *FirmwareRepo) JobsByFirmware(ctx context.Context, id uint) ([]domain.OTAJob, error) {
+	var ms []otaJobModel
+	if err := r.db.WithContext(ctx).Where("firmware_id = ?", id).Order("sn").Find(&ms).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.OTAJob, len(ms))
+	for i, m := range ms {
+		out[i] = toJob(m)
+	}
+	return out, nil
+}
+
+func (r *FirmwareRepo) DeleteFirmware(ctx context.Context, id uint) error {
+	return r.db.WithContext(ctx).Delete(&firmwareModel{}, id).Error
+}
+
+func toJob(m otaJobModel) domain.OTAJob {
+	return domain.OTAJob{SN: m.SN, FirmwareID: m.FirmwareID, Filename: m.Filename, Version: m.Version,
+		State: m.State, Pct: m.Pct, Reason: m.Reason, UpdatedAt: m.UpdatedAt}
 }

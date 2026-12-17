@@ -106,6 +106,8 @@ func (s *Server) routes() {
 
 	api.Post("/firmwares", s.createFirmware)
 	api.Get("/firmwares", s.listFirmwares)
+	api.Post("/firmwares/upload", s.uploadFirmware)
+	api.Delete("/firmwares/:id", s.deleteFirmware)
 	api.Delete("/devices/:sn/firmware/hotfix", s.clearHotfix)
 	api.Post("/devices/:sn/ota", s.startOTA)
 	api.Get("/devices/:sn/ota", s.getOTA)
@@ -151,6 +153,11 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 		code, msg = fiber.StatusConflict, err.Error()
 	case errors.Is(err, domain.ErrPublish):
 		code, msg = fiber.StatusBadGateway, "could not deliver to device broker"
+	case errors.Is(err, domain.ErrNoStorage):
+		code, msg = fiber.StatusServiceUnavailable, err.Error()
+	case errors.Is(err, domain.ErrStorage):
+		s.Log.Error("file storage", "path", c.Path(), "err", err)
+		code, msg = fiber.StatusBadGateway, "could not reach file storage"
 	default:
 		s.Log.Error("request failed", "path", c.Path(), "err", err)
 	}
