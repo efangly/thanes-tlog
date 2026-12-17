@@ -2,10 +2,13 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"foam/internal/domain"
 )
 
 const secret = "test-secret-at-least-16-chars"
@@ -26,7 +29,8 @@ func TestVerify(t *testing.T) {
 	}
 	base := func() jwt.MapClaims {
 		return jwt.MapClaims{"sub": "u1", "iss": "auth-srv", "aud": "foam", "exp": time.Now().Add(time.Hour).Unix(),
-			"tenantId": "t1", "departmentIds": []string{"d1", "d2"}, "id": "u1", "role": "viewer"}
+			"tenantId": "t1", "departmentIds": []string{"d1", "d2"}, "id": "u1", "role": "viewer",
+			"products": []string{"smtrack", "tlog"}}
 	}
 	hs := func(c jwt.MapClaims) string { return sign(t, jwt.SigningMethodHS256, []byte(secret), c) }
 	mut := func(f func(jwt.MapClaims)) string { c := base(); f(c); return hs(c) }
@@ -54,6 +58,25 @@ func TestVerify(t *testing.T) {
 		}
 	}
 
+	for name, tc := range map[string]struct {
+		products any
+		want     error
+	}{
+		"no products claim": {nil, domain.ErrUnauthorized},
+		"no product":        {[]string{}, domain.ErrForbidden},
+		"other product":     {[]string{"smtrack"}, domain.ErrForbidden},
+	} {
+		tok := mut(func(c jwt.MapClaims) {
+			delete(c, "products")
+			if tc.products != nil {
+				c["products"] = tc.products
+			}
+		})
+		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", name, err, tc.want)
+		}
+	}
+
 	adm := mut(func(c jwt.MapClaims) { delete(c, "departmentIds"); c["role"] = "SUPER" })
 	if p, err := v.Verify(context.Background(), adm); err != nil || !p.IsAdmin() {
 		t.Errorf("admin without department: %+v %v", p, err)
@@ -63,7 +86,7 @@ func TestVerify(t *testing.T) {
 func TestIssuerAudienceOptional(t *testing.T) {
 	v, _ := NewHMAC(secret, "", "", DefaultClaims())
 	tok := sign(t, jwt.SigningMethodHS256, []byte(secret), jwt.MapClaims{"exp": time.Now().Add(time.Hour).Unix(),
-		"tenantId": "t1", "role": "super"})
+		"tenantId": "t1", "role": "super", "products": []string{"tlog"}})
 	if _, err := v.Verify(context.Background(), tok); err != nil {
 		t.Fatalf("no iss/aud configured should not require them: %v", err)
 	}

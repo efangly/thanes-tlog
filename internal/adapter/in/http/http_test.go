@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	nethttp "net/http"
@@ -27,6 +28,9 @@ import (
 type tokenVerifier map[string]domain.Principal
 
 func (v tokenVerifier) Verify(_ context.Context, t string) (*domain.Principal, error) {
+	if t == "noproduct" {
+		return nil, fmt.Errorf("%w: product is not enabled for this tenant", domain.ErrForbidden)
+	}
 	p, ok := v[t]
 	if !ok {
 		return nil, domain.ErrUnauthorized
@@ -91,6 +95,16 @@ func TestAuthRequired(t *testing.T) {
 	}
 	if code, _ := do(t, s, "GET", "/healthz", "", ""); code != 200 {
 		t.Errorf("healthz must be public: %d", code)
+	}
+}
+
+// A tenant without the product must not look signed out: clients refresh on 401.
+func TestProductNotEnabledIsForbidden(t *testing.T) {
+	s, _ := newServer(t)
+	for _, path := range []string{"/api/v1/devices", "/api/v1/stream"} {
+		if code, _ := do(t, s, "GET", path, "noproduct", ""); code != nethttp.StatusForbidden {
+			t.Errorf("%s: got %d, want 403", path, code)
+		}
 	}
 }
 

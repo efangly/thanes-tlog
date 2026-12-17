@@ -123,6 +123,9 @@ func (s *Server) auth(c fiber.Ctx) error {
 		return domain.ErrUnauthorized
 	}
 	p, err := s.Verifier.Verify(c.Context(), h[len(pfx):])
+	if errors.Is(err, domain.ErrForbidden) {
+		return domain.ErrForbidden
+	}
 	if err != nil {
 		return domain.ErrUnauthorized
 	}

@@ -59,6 +59,9 @@ func (v *Verifier) Verify(_ context.Context, bearer string) (*domain.Principal, 
 	if err != nil || !tok.Valid {
 		return nil, fmt.Errorf("%w: %v", domain.ErrUnauthorized, err)
 	}
+	if err := checkProduct(mc); err != nil {
+		return nil, err
+	}
 	p := &domain.Principal{
 		Subject:       firstNonEmpty(str(mc, v.claims.Subject), str(mc, "sub")),
 		TenantID:      str(mc, v.claims.Tenant),
@@ -78,6 +81,25 @@ func (v *Verifier) Verify(_ context.Context, bearer string) (*domain.Principal, 
 		return nil, fmt.Errorf("%w: token has no department claim", domain.ErrUnauthorized)
 	}
 	return p, nil
+}
+
+// product is this service's name in the "products" claim of the auth service.
+const product = "tlog"
+
+// checkProduct requires the user's tenant to have this product enabled. A token
+// without the claim predates it and is unauthorized, so the client refreshes;
+// one that lacks the product is forbidden, since refreshing would not help.
+func checkProduct(mc jwt.MapClaims) error {
+	products, ok := mc["products"].([]any)
+	if !ok {
+		return fmt.Errorf("%w: token has no products claim", domain.ErrUnauthorized)
+	}
+	for _, p := range products {
+		if p == product {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: product is not enabled for this tenant", domain.ErrForbidden)
 }
 
 func firstNonEmpty(a, b string) string {
